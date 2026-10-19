@@ -1,5 +1,6 @@
 const {test,expect}=require('@playwright/test');
 const path=require('node:path');
+const fs=require('node:fs');
 
 test.beforeEach(async({page})=>{
   await page.clock.install({time:new Date('2026-10-02T12:00:00+07:00')});
@@ -58,6 +59,59 @@ test('legacy planner value starts from the latest 12-month average and a new cho
   await page.locator('#planner-payment-number').fill('52000');
   await page.reload();
   await expect(page.locator('#planner-payment-number')).toHaveValue('52000');
+});
+
+test('payoff interest totals update with monthly payment, lump sum and rates without changing receipts',async({page},testInfo)=>{
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',message=>{if(['error','warning'].includes(message.type())) errors.push(message.text());});
+  expect(page.url()).toContain('/loan_tracker.html?qa=1');
+  await expect(page).toHaveTitle('คำนวณหนี้บ้าน');
+  const overview=page.locator('#overview-interest-summary');
+  await expect(overview).toContainText('ดอกเบี้ยรวมเมื่อหมดหนี้ (คาดการณ์)');
+  const numeric=async(locator,field)=>{
+    const text=await locator.locator(`[data-interest="${field}"]`).innerText();
+    expect(text).toMatch(/\d/);
+    return Number(text.replace(/[^0-9.]/g,''));
+  };
+  const originalPayments=await page.evaluate(()=>JSON.stringify(state.payments));
+  const paid=await numeric(overview,'paid'),remaining=await numeric(overview,'remaining');
+  expect(await numeric(overview,'total')).toBeCloseTo(paid+remaining,2);
+  await expect(overview).toContainText('รวมดอกเบี้ยค้างถึงวันนี้');
+  await expect(overview).toContainText('ไม่ใช่ยอดปิดบัญชีจากธนาคาร');
+  await page.locator('.category-tab').filter({hasText:'แผนปลดหนี้'}).click();
+  const planner=page.locator('#planner-interest-summary');
+  await expect(planner).toBeVisible();
+  await page.locator('#planner-payment-number').fill('80000');
+  const faster=await numeric(planner,'remaining');
+  expect(faster).toBeLessThan(remaining);
+  await page.locator('#planner-lump-number').fill('200000');
+  expect(await numeric(planner,'remaining')).toBeLessThan(faster);
+  expect(await numeric(planner,'paid')).toBe(paid);
+  expect(await numeric(planner,'total')).toBeCloseTo(paid+await numeric(planner,'remaining'),2);
+  await planner.scrollIntoViewIfNeeded();
+  const shotDir=process.env.LOAN_QA_SCREENSHOT_DIR;
+  if(shotDir){
+    fs.mkdirSync(shotDir,{recursive:true});
+    await page.screenshot({path:path.join(shotDir,`payoff-interest-${testInfo.project.name}.png`)});
+    await planner.screenshot({path:path.join(shotDir,`payoff-interest-card-${testInfo.project.name}.png`)});
+  }
+  await page.locator('#planner-lump-number').fill('0');
+  await page.locator('#planner-payment-number').fill('20000');
+  const lowPaymentInterest=await numeric(planner,'remaining');
+  await page.locator('.category-tab').filter({hasText:'ตั้งค่า'}).click();
+  await page.locator('#settings-mrr').fill('10');
+  await page.getByRole('button',{name:'บันทึก MRR ให้ทุกเครื่อง'}).click();
+  await page.locator('.category-tab').filter({hasText:'แผนปลดหนี้'}).click();
+  expect(await numeric(planner,'remaining')).toBeGreaterThan(lowPaymentInterest);
+  await page.locator('#planner-payment-number').fill('1000');
+  await expect(planner.locator('[data-interest="total"]')).toHaveText('ยังประมาณการไม่ได้');
+  await expect(planner).not.toContainText('Infinity');
+  await expect(planner).not.toContainText('NaN');
+  expect(await page.evaluate(()=>JSON.stringify(state.payments))).toBe(originalPayments);
+  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  expect(errors).toEqual([]);
 });
 
 test('principal and interest chart opens details for paid and empty months',async({page})=>{

@@ -652,7 +652,7 @@ function rateOnDate(dateStr){
   const fixedEnd = new Date(reset);
   fixedEnd.setFullYear(fixedEnd.getFullYear() + FIXED_PERIOD_YEARS);
   if(d < fixedEnd) return FIXED_RATE;
-  const mrr = (state && state.currentMRR) ? state.currentMRR : 6.6;
+  const mrr = state && state.currentMRR != null ? state.currentMRR : 6.6;
   return Math.max(mrr / 100 - FLOATING_SPREAD, 0);
 }
 
@@ -688,24 +688,7 @@ function monthlyInterestEstimate(balance){
 }
 
 function projectPayoff(balance, monthlyPayment){
-  if(monthlyPayment <= 0) return null;
-  let bal = balance;
-  let months = 0;
-  let totalInterest = 0;
-  let cursor = new Date(todayStr() + 'T00:00:00');
-  while(bal > 0 && months < 600){
-    months++;
-    cursor.setMonth(cursor.getMonth() + 1);
-    const rate = rateOnDate(localDateStr(cursor));
-    const monthlyRate = rate / 12;
-    const interest = bal * monthlyRate;
-    let principalPaid = monthlyPayment - interest;
-    if(principalPaid <= 0){ return {months: Infinity, totalInterest: Infinity}; }
-    if(principalPaid > bal) principalPaid = bal;
-    bal -= principalPaid;
-    totalInterest += interest;
-  }
-  return {months, totalInterest};
+  return buildProjectionSchedule(balance,monthlyPayment);
 }
 
 function addMonths(dateStr, n){
@@ -738,37 +721,21 @@ function ensurePlannerDefaults(avgPayment, baselineProjection){
 }
 
 function buildProjectionSchedule(balance, monthlyPayment, lumpSum=0, maxMonths=600){
-  const appliedLump = Math.min(Math.max(Number(lumpSum) || 0, 0), Math.max(balance,0));
-  let bal = Math.max(balance - appliedLump, 0);
-  const payment = Number(monthlyPayment) || 0;
-  const startDate = todayStr();
-  const series = [{ date:startDate, balance:bal }];
-  let totalInterest = 0;
-  let months = 0;
-  if(bal <= 0) return { months:0, totalInterest:0, series, appliedLump, finite:true };
-  if(payment <= 0) return { months:Infinity, totalInterest:Infinity, series, appliedLump, finite:false };
+  return LoanAnalytics.projectPayoffPlan(balance,monthlyPayment,todayStr(),rateOnDate,{
+    lumpSum,maxMonths,accruedInterest:interestOverRange(balance,state.lastUpdateDate,todayStr())
+  });
+}
 
-  while(bal > 0.01 && months < maxMonths){
-    months++;
-    const paymentDate = localDateStr(addMonths(startDate, months));
-    const interest = bal * rateOnDate(paymentDate) / 12;
-    let principalPaid = payment - interest;
-    if(principalPaid <= 0){
-      return { months:Infinity, totalInterest:Infinity, series, appliedLump, finite:false };
-    }
-    principalPaid = Math.min(principalPaid, bal);
-    bal = Math.max(bal - principalPaid, 0);
-    totalInterest += interest;
-    series.push({ date:paymentDate, balance:bal });
-  }
-  const finite = bal <= 0.01;
-  return {
-    months: finite ? months : Infinity,
-    totalInterest: finite ? totalInterest : Infinity,
-    series,
-    appliedLump,
-    finite
-  };
+function buildPayoffInterestCard(projection,paidInterest,basis){
+  const summary=LoanAnalytics.summarizePayoffInterest(paidInterest,projection);
+  return `<section class="payoff-interest-card" aria-label="ดอกเบี้ยเมื่อหมดหนี้">
+    <h3>ดอกเบี้ยรวมเมื่อหมดหนี้ (คาดการณ์)</h3>
+    <div class="payoff-interest-total" data-interest="total">${summary.finite?fmt(summary.total,2)+' <small>บาท</small>':'ยังประมาณการไม่ได้'}</div>
+    <dl class="payoff-interest-breakdown"><div><dt>ดอกเบี้ยจ่ายแล้วตามข้อมูลที่มี</dt><dd data-interest="paid">${fmt(summary.paid,2)} บาท</dd></div><div><dt>คาดว่าต้องจ่ายเพิ่มจนหมดหนี้</dt><dd data-interest="remaining">${summary.finite?fmt(summary.remaining,2)+' บาท':'ต้องเพิ่มยอดผ่อน'}</dd></div></dl>
+    <p>${escapeHtml(basis)} · แบบจำลองรายเดือน รวมดอกเบี้ยค้างถึงวันนี้ ไม่ทบเป็นเงินต้น เงินก้อนสมมติว่าโปะต้นวันนี้</p>
+    <p>ใช้อัตราตามเงื่อนไขที่บันทึกไว้ หลังช่วงคงที่ใช้ MRR ${fmt(state.currentMRR??6.6,2)}% − 1.50% · อัตราจริงและวันชำระอาจทำให้ยอดต่างกัน ไม่ใช่ยอดปิดบัญชีจากธนาคาร</p>
+    ${summary.finite?'':'<p class="payoff-interest-warning">ยอดผ่อนยังไม่พอหรือไม่หมดภายใน 50 ปี จึงไม่แสดงยอดรวมที่อาจทำให้เข้าใจผิด</p>'}
+  </section>`;
 }
 
 function monthsUntilDate(targetDate){
@@ -937,6 +904,8 @@ function updatePlannerLumpSum(value){
 function refreshPlannerSimulation(){
   const stats=getMonthlyPaymentStats();
   const scenario=getPlannerScenario(state.currentBalance,stats.average);
+  const interestCard=document.getElementById('planner-interest-summary');
+  if(interestCard) interestCard.innerHTML=buildPayoffInterestCard(scenario.planned,buildAnnualInterestSummary().reduce((sum,y)=>sum+y.amount,0),`แผนที่เลือก: ผ่อน ${fmt(plannerState.payment,0)} บาท/เดือน · โปะเงินต้น ${fmt(scenario.planned.appliedLump,0)} บาท`);
   const setText=(id,text)=>{const el=document.getElementById(id);if(el)el.textContent=text;};
   setText('planner-payoff-result',scenario.payoffDate?thaiDate(scenario.payoffDate):'ยังไม่หมดหนี้');
   setText('planner-time-result',scenario.planned.finite?formatMonthDuration(scenario.planned.months):'เพิ่มยอดผ่อน');
@@ -1083,6 +1052,7 @@ function buildPlannerHub(balance,avgPayment,avgBasisMonths,lifetimeInterestTotal
         <div class="planner-result"><strong class="gold" id="planner-saved-result">${scenario.planned.finite?fmt(scenario.interestSaved,0)+' บาท':'—'}</strong><span>ประหยัดดอกเบี้ย</span></div>
         <div class="planner-result"><strong id="planner-payoff-result">${payoffDate}</strong><span>คาดว่าหมดหนี้</span></div>
       </div>
+      <div id="planner-interest-summary">${buildPayoffInterestCard(scenario.planned,lifetimeInterestTotal,`แผนที่เลือก: ผ่อน ${fmt(plannerState.payment,0)} บาท/เดือน · โปะเงินต้น ${fmt(scenario.planned.appliedLump,0)} บาท`)}</div>
       <div class="forecast-head"><strong>แนวโน้มในอนาคต</strong><div class="forecast-legend"><span><i></i>ยอดจริง</span><span><i class="dashed"></i>ประมาณการ</span></div></div>
       <div id="forecast-chart">${buildForecastSVG(actualSeries,scenario.planned)}</div>
       <div class="planner-note">ประมาณการจากเงินต้นปัจจุบัน อัตราดอกเบี้ยตามเงื่อนไขที่บันทึกไว้ และยอดผ่อนที่เลือก</div>
@@ -1397,7 +1367,7 @@ function buildReminderBanner(avgPayment){
 function scenarioRate(offset){ return Math.max(rateOnDate(todayStr())+offset,0); }
 
 function buildScenarioComparison(balance,avgPayment){
-  const scenarios=LoanAnalytics.buildPayoffScenarios(balance,avgPayment,todayStr(),rateOnDate);
+  const scenarios=LoanAnalytics.buildPayoffScenarios(balance,avgPayment,todayStr(),rateOnDate,{accruedInterest:interestOverRange(balance,state.lastUpdateDate,todayStr())});
   const finite=scenarios.filter(item=>item.finite);
   const minMonths=finite.length?Math.min(...finite.map(item=>item.months)):0;
   const maxMonths=finite.length?Math.max(...finite.map(item=>item.months)):0;
@@ -1998,6 +1968,8 @@ function render(){
         <span>${payoffBasisText}</span>
       </div>
     </section>
+
+    <div id="overview-interest-summary">${buildPayoffInterestCard(proj,lifetimeInterestTotal,`อิงยอดผ่อนเฉลี่ย ${fmt(avgPayment,0)} บาท/เดือน จาก ${avgBasisMonths} เดือนที่มีรายการล่าสุด · ไม่โปะเงินก้อนเพิ่ม`)}</div>
 
     ${buildPreviousMonthCard(avgPayment)}
 

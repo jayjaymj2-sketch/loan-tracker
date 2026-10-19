@@ -100,6 +100,50 @@ test('three payoff scenarios preserve low, base, high risk ordering', () => {
   assert.ok(scenarios[1].months <= scenarios[2].months);
 });
 
+test('payoff interest includes accrued interest once without compounding and caps final principal',()=>{
+  const plan=Analytics.projectPayoffPlan(1000,600,'2026-01-31',()=>0.12,{accruedInterest:10});
+  assert.equal(plan.finite,true);
+  assert.equal(plan.months,2);
+  assert.ok(Math.abs(plan.totalInterest-24.2)<0.000001);
+  assert.equal(plan.series[1].balance,420);
+  assert.equal(plan.remaining,0);
+  assert.equal(plan.series[1].date,'2026-02-28');
+  assert.equal(plan.payoffDate,'2026-03-31');
+  assert.deepEqual(Analytics.summarizePayoffInterest(100,plan),{paid:100,remaining:24.2,total:124.2,finite:true});
+});
+
+test('more monthly principal or a lump sum reduces projected interest but not historical paid interest',()=>{
+  const plan=payment=>Analytics.projectPayoffPlan(1800000,payment,'2026-10-19',()=>0.028,{accruedInterest:1000});
+  const baseline=plan(40000),faster=plan(80000);
+  const lump=Analytics.projectPayoffPlan(1800000,40000,'2026-10-19',()=>0.028,{lumpSum:100000,accruedInterest:1000});
+  assert.ok(faster.totalInterest<baseline.totalInterest);
+  assert.ok(lump.totalInterest<baseline.totalInterest);
+  for(const projection of [baseline,faster,lump]) assert.equal(Analytics.summarizePayoffInterest(123456.78,projection).paid,123456.78);
+});
+
+test('rate changes affect the remaining interest and a full principal payoff only owes accrued interest',()=>{
+  const changed=Analytics.projectPayoffPlan(1000,600,'2026-01-31',date=>date<'2026-03-01'?0.12:0.24,{accruedInterest:10});
+  assert.ok(Math.abs(changed.totalInterest-28.4)<0.000001);
+  const paidNow=Analytics.projectPayoffPlan(1000,0,'2026-01-31',()=>0.12,{lumpSum:2000,accruedInterest:10});
+  assert.equal(paidNow.appliedLump,1000);
+  assert.equal(paidNow.months,0);
+  assert.equal(paidNow.totalInterest,10);
+  const zeroRate=Analytics.projectPayoffPlan(1000,300,'2026-01-31',()=>0);
+  assert.equal(zeroRate.months,4);
+  assert.equal(zeroRate.totalInterest,0);
+});
+
+test('non-amortizing or horizon-limited plans never show a misleading finite total',()=>{
+  const impossible=Analytics.projectPayoffPlan(1000000,1000,'2026-10-19',()=>0.12);
+  const tooLong=Analytics.projectPayoffPlan(1000,1,'2026-10-19',()=>0,{maxMonths:600});
+  for(const plan of [impossible,tooLong]){
+    assert.equal(plan.finite,false);
+    assert.deepEqual(Analytics.summarizePayoffInterest(100,plan),{paid:100,remaining:null,total:null,finite:false});
+  }
+  const repaid=Analytics.projectPayoffPlan(0,0,'2026-10-19',()=>0.12);
+  assert.deepEqual(Analytics.summarizePayoffInterest(100,repaid),{paid:100,remaining:0,total:100,finite:true});
+});
+
 test('monthly reminder warns near due date and when goal is missed', () => {
   const nearDue=Analytics.evaluateMonthlyReminder(payments,'2026-08-24',48000,{dueEnabled:true,dueDay:26,goalEnabled:true});
   assert.equal(nearDue.alerts[0].id,'due');

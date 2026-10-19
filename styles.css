@@ -1300,6 +1300,16 @@ body{
 .chart-stat .cs-lbl{ font-size:calc(10px + var(--font-bump)); color:var(--ink-soft); margin-top:2px; }
 
 /* Planning hub */
+.payoff-interest-card{ margin:0 0 18px; padding:20px 18px; border:1px solid rgba(180,150,80,.25); border-radius:18px; background:var(--white); box-shadow:var(--shadow); }
+.payoff-interest-card h3{ margin:0; font:600 calc(15px + var(--font-bump))/1.5 'Chakra Petch',sans-serif; color:var(--navy-800); }
+.payoff-interest-total{ margin:10px 0 18px; font:700 calc(29px + var(--font-bump))/1.4 'Chakra Petch',sans-serif; color:var(--gold-700); overflow-wrap:anywhere; }
+.payoff-interest-total small{ font:400 calc(13px + var(--font-bump)) 'Sarabun',sans-serif; color:var(--ink-soft); }
+.payoff-interest-breakdown{ margin:0 0 12px; }
+.payoff-interest-breakdown > div{ display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:5px 12px; padding:10px 0; border-top:1px solid rgba(180,150,80,.16); }
+.payoff-interest-breakdown dt{ font-size:calc(12px + var(--font-bump)); color:var(--ink-soft); }
+.payoff-interest-breakdown dd{ margin:0 0 0 auto; font:600 calc(14px + var(--font-bump)) 'Chakra Petch',sans-serif; color:var(--navy-800); }
+.payoff-interest-card p{ margin:7px 0 0; font-size:calc(10px + var(--font-bump)); line-height:1.7; color:var(--ink-soft); }
+.payoff-interest-card .payoff-interest-warning{ color:#9b4529; }
 .planner-shell{
   background:var(--white);
   border:1px solid rgba(180,150,80,0.18);
