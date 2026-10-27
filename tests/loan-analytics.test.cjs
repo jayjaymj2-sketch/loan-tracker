@@ -47,10 +47,23 @@ test('twelve-month series includes empty calendar months in order', () => {
   assert.equal(series.at(-1).amount, 35000);
 });
 
-test('monthly average uses the latest twelve months that have payments', () => {
-  const stats = Analytics.getMonthlyPaymentStats(payments, 12);
+test('monthly average uses the latest twelve completed months that have payments', () => {
+  const stats = Analytics.getMonthlyPaymentStats(payments, 12, '2026-09-09');
   assert.deepEqual(stats.allMonthKeys, ['2025-08','2026-07','2026-08']);
   assert.equal(stats.average, 30000);
+});
+
+test('monthly average excludes payments from the current incomplete month and future months', () => {
+  const entries = payments.concat([
+    {date:'2026-09-01',amount:5000},
+    {date:'2026-10-01',amount:90000}
+  ]);
+  const stats = Analytics.getMonthlyPaymentStats(entries, 2, '2026-09-09');
+  assert.deepEqual(stats.allMonthKeys, ['2025-08','2026-07','2026-08','2026-09','2026-10']);
+  assert.deepEqual(stats.completedMonthKeys, ['2025-08','2026-07','2026-08']);
+  assert.deepEqual(stats.basisKeys, ['2026-07','2026-08']);
+  assert.equal(stats.average, 35000);
+  assert.equal(stats.basisMonths, 2);
 });
 
 test('annual interest summary uses certified years and actual later payments', () => {

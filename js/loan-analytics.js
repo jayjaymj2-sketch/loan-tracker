@@ -38,7 +38,7 @@
     return result;
   }
 
-  function getMonthlyPaymentStats(payments,limit){
+  function getMonthlyPaymentStats(payments,limit,referenceDate){
     const monthlyTotals={};
     for(const payment of Array.isArray(payments)?payments:[]){
       const key=String(payment.date||'').slice(0,7);
@@ -46,10 +46,13 @@
       monthlyTotals[key]=(monthlyTotals[key]||0)+num(payment.amount);
     }
     const allMonthKeys=Object.keys(monthlyTotals).sort();
-    const recentKeys=allMonthKeys.slice(-Math.max(1,Number(limit)||12));
-    const basisKeys=recentKeys.length?recentKeys:allMonthKeys;
+    const referenceMonth=String(referenceDate||'').slice(0,7);
+    const completedMonthKeys=/^\d{4}-\d{2}$/.test(referenceMonth)
+      ? allMonthKeys.filter(key=>key<referenceMonth)
+      : allMonthKeys;
+    const basisKeys=completedMonthKeys.slice(-Math.max(1,Number(limit)||12));
     const average=basisKeys.length?basisKeys.reduce((sum,key)=>sum+monthlyTotals[key],0)/basisKeys.length:50000;
-    return {monthlyTotals,allMonthKeys,basisKeys,average,basisMonths:basisKeys.length};
+    return {monthlyTotals,allMonthKeys,completedMonthKeys,basisKeys,average,basisMonths:basisKeys.length,referenceMonth};
   }
 
   function summarizeMonth(payments,referenceDate,goal){

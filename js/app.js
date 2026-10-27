@@ -701,7 +701,7 @@ function addMonths(dateStr, n){
 }
 
 function getMonthlyPaymentStats(){
-  return LoanAnalytics.getMonthlyPaymentStats(state.payments,12);
+  return LoanAnalytics.getMonthlyPaymentStats(state.payments,12,todayStr());
 }
 
 function savePlannerPrefs(){
@@ -1065,7 +1065,7 @@ function buildPlannerHub(balance,avgPayment,avgBasisMonths,lifetimeInterestTotal
       <div class="planner-heading" style="margin-bottom:8px;">สรุปเดือนนี้ · ${thaiMonthYear(month.key)}</div>
       <div class="month-summary"><div><strong>${fmt(month.paid,0)}</strong><span>ยอดชำระทั้งหมด</span></div><div><strong>${fmt(month.principal,0)}</strong><span>ตัดเงินต้น</span></div><div><strong>${fmt(month.interest,0)}</strong><span>ดอกเบี้ย</span></div></div>
       <div class="month-progress"><div class="month-progress-head"><span>${month.goalMet?'ถึงค่าเฉลี่ยเดือนนี้แล้ว':'ความคืบหน้าเทียบค่าเฉลี่ย'}</span><strong>${month.pct.toFixed(0)}%</strong></div><div class="month-progress-track"><div class="month-progress-fill" style="width:${month.pct}%"></div></div></div>
-      <div class="planner-note">เป้าหมายรายเดือนอ้างอิงยอดผ่อนเฉลี่ย ${fmt(avgPayment,0)} บาท (${avgBasisMonths} เดือนล่าสุด)</div>
+      <div class="planner-note">เป้าหมายรายเดือนอ้างอิงยอดผ่อนเฉลี่ย ${fmt(avgPayment,0)} บาท (${avgBasisMonths} เดือนที่ชำระครบแล้วล่าสุด · ไม่รวมเดือนปัจจุบัน)</div>
     </div>`;
   }else{
     pane=`<div class="planner-pane" id="planner-pane-data">
@@ -1842,8 +1842,8 @@ function render(){
   const latestActualInterest = annualInterestSummary.slice().reverse().find(y => !y.certified && y.lastPaymentDate);
   const lifetimeInterestAsOf = latestActualInterest ? latestActualInterest.lastPaymentDate : '';
 
-  // ยอดผ่อนเฉลี่ย/เดือน: ใช้ "12 เดือนล่าสุด" เพื่อสะท้อนกำลังผ่อนปัจจุบัน
-  // (ถ้าเฉลี่ยทุกเดือนตั้งแต่อดีต ช่วงที่เคยผ่อนน้อยจะถ่วงให้ประมาณการช้ากว่าความจริง)
+  // ยอดผ่อนเฉลี่ย/เดือน: ใช้สูงสุด 12 เดือนที่มีรายการและปิดรอบแล้ว
+  // ไม่รวมเดือนปัจจุบัน เพราะยอดอาจยังชำระไม่ครบและจะทำให้ประมาณการคลาดเคลื่อน
   const paymentStats = getMonthlyPaymentStats();
   const monthlyTotals = paymentStats.monthlyTotals;
   const avgPayment = paymentStats.average;
@@ -1860,7 +1860,7 @@ function render(){
     payoffYearsText = `≈ ${y.toFixed(1)} ปี`;
     payoffMonthsText = `${proj.months} เดือน`;
     payoffDateText = thaiDate(localDateStr(payoffDate));
-    payoffBasisText = `จาก ${avgBasisMonths} เดือนล่าสุด`;
+    payoffBasisText = `จาก ${avgBasisMonths} เดือนที่ชำระครบแล้วล่าสุด · ไม่รวมเดือนปัจจุบัน`;
   } else if(proj && proj.months === Infinity){
     payoffYearsText = 'ยังไม่หมดหนี้';
     payoffMonthsText = 'ควรเพิ่มยอดผ่อน';
@@ -1969,7 +1969,7 @@ function render(){
       </div>
     </section>
 
-    <div id="overview-interest-summary">${buildPayoffInterestCard(proj,lifetimeInterestTotal,`อิงยอดผ่อนเฉลี่ย ${fmt(avgPayment,0)} บาท/เดือน จาก ${avgBasisMonths} เดือนที่มีรายการล่าสุด · ไม่โปะเงินก้อนเพิ่ม`)}</div>
+    <div id="overview-interest-summary">${buildPayoffInterestCard(proj,lifetimeInterestTotal,`อิงยอดผ่อนเฉลี่ย ${fmt(avgPayment,0)} บาท/เดือน จาก ${avgBasisMonths} เดือนที่ชำระครบแล้วล่าสุด (ไม่รวมเดือนปัจจุบัน) · ไม่โปะเงินก้อนเพิ่ม`)}</div>
 
     ${buildPreviousMonthCard(avgPayment)}
 

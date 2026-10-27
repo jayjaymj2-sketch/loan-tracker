@@ -61,6 +61,19 @@ test('legacy planner value starts from the latest 12-month average and a new cho
   await expect(page.locator('#planner-payment-number')).toHaveValue('52000');
 });
 
+test('payoff estimate excludes a partial payment in the current month',async({page})=>{
+  const result=await page.evaluate(()=>{
+    const before=getMonthlyPaymentStats();
+    state.payments.push({id:'current-partial',date:todayStr(),amount:1,interest:0,principalPaid:1,balanceAfter:state.currentBalance-1});
+    const after=getMonthlyPaymentStats();
+    render();
+    return {beforeAverage:before.average,afterAverage:after.average,basisKeys:after.basisKeys,referenceMonth:after.referenceMonth};
+  });
+  expect(result.afterAverage).toBe(result.beforeAverage);
+  expect(result.basisKeys).not.toContain(result.referenceMonth);
+  await expect(page.getByRole('region',{name:'ประมาณการวันหมดหนี้'})).toContainText('ไม่รวมเดือนปัจจุบัน');
+});
+
 test('payoff interest totals update with monthly payment, lump sum and rates without changing receipts',async({page},testInfo)=>{
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));

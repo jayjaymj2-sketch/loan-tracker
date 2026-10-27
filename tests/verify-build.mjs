@@ -33,8 +33,10 @@ assert.ok(app.includes("buildHistoryFilterCard"), 'history must provide search a
 assert.ok(app.includes('const SEED_VERSION = 9'), 'seed version must refresh clients after correcting the November 2025 receipt split');
 assert.ok(app.includes('{"date":"2025-10-31","amount":19600,"interest":437.83,"principalPaid":19162.17,"balanceAfter":2234833.43'), 'seed data must include the verified 31 October 2025 receipt');
 assert.ok(app.includes('{"date":"2025-11-25","amount":20000,"interest":0,"principalPaid":20000.00,"balanceAfter":2200259.79'), 'seed data must include the corrected 25 November 2025 receipt split');
-assert.ok(html.includes("./js/app.js?v=29"), 'HTML must request the updated app bundle without stale browser cache');
-assert.ok(worker.includes("loan-tracker-cache-v29"), 'service worker cache must be bumped for the feature update');
+assert.ok(app.includes('LoanAnalytics.getMonthlyPaymentStats(state.payments,12,todayStr())'), 'payoff average must exclude the current incomplete month');
+assert.ok(html.includes("./js/app.js?v=31"), 'HTML must request the updated app bundle without stale browser cache');
+assert.ok(html.includes("./js/loan-analytics.js?v=31"), 'HTML must request the corrected projection module');
+assert.ok(worker.includes("loan-tracker-cache-v31"), 'service worker cache must be bumped for the calculation fixes');
 assert.ok(worker.includes('self.skipWaiting()'), 'service worker updates must activate automatically');
 assert.ok(!app.includes('showAppUpdateBanner'), 'app updates must not require an update-confirmation banner');
 assert.ok(app.includes('ReceiptStore'), 'app must support local receipt attachment storage');
