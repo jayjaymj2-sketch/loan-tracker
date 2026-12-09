@@ -181,7 +181,7 @@
     return definitions.map(item=>Object.assign({},item,projectPayoffPlan(balance,monthlyPayment,startDate,date=>Math.max(0,num(baseRateForDate(date))+item.offset),options)));
   }
 
-  // Monthly model: interest already accrued is paid once, never capitalized.
+  // Monthly model: unpaid interest carries forward separately, never capitalized.
   function projectPayoffPlan(balance,monthlyPayment,startDate,rateForDate,options){
     const settings=options||{};
     const principal=Math.max(0,num(balance));
@@ -192,24 +192,25 @@
     const limit=Math.max(1,num(settings.maxMonths)||600);
     const start=new Date(startDate+'T00:00:00');
     const series=[{date:startDate,balance:remaining}];
-    let months=0,totalInterest=accruedInterest;
-    const result=finite=>({months:finite?months:Infinity,totalInterest:finite?totalInterest:Infinity,remaining,finite,series,appliedLump,accruedInterest,payoffDate:finite?series[series.length-1].date:''});
+    let months=0,totalInterest=accruedInterest,unpaidInterest=accruedInterest;
+    const result=finite=>({months:finite?months:Infinity,totalInterest:finite?totalInterest:Infinity,remaining,unpaidInterest,finite,series,appliedLump,accruedInterest,payoffDate:finite?series[series.length-1].date:''});
     if(remaining<=0.01) return result(true);
     if(!payment) return result(false);
-    while(remaining>0.01&&months<limit){
+    while((remaining>0.01||unpaidInterest>0.01)&&months<limit){
       months++;
       const date=new Date(start.getFullYear(),start.getMonth()+months,1);
       const lastDay=new Date(date.getFullYear(),date.getMonth()+1,0).getDate();
       date.setDate(Math.min(start.getDate(),lastDay));
       const dateText=`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
       const interest=remaining*Math.max(0,num(rateForDate(dateText)))/12;
-      const principalPaid=payment-interest-(months===1?accruedInterest:0);
-      if(principalPaid<=0) return result(false);
+      const interestDue=unpaidInterest+interest;
+      const principalPaid=Math.max(0,payment-interestDue);
+      unpaidInterest=Math.max(0,interestDue-payment);
       remaining=Math.max(0,remaining-Math.min(principalPaid,remaining));
       totalInterest+=interest;
-      series.push({date:dateText,balance:remaining});
+      series.push({date:dateText,balance:remaining,unpaidInterest});
     }
-    return result(remaining<=0.01);
+    return result(remaining<=0.01&&unpaidInterest<=0.01);
   }
 
   function summarizePayoffInterest(paidInterest,projection){

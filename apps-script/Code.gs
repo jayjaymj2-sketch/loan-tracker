@@ -12,7 +12,8 @@
 const SHEET_NAME = 'Payments';
 const VERSION_KEY = 'DATA_VERSION';
 const SETTINGS_KEY = 'LOAN_SETTINGS_JSON';
-const DEFAULT_MRR = 6.60;
+// SCB MRR effective 2 Mar 2026; do not overwrite an explicitly saved assumption.
+const DEFAULT_MRR = 6.575;
 const MONEY_TOLERANCE = 0.05;
 const BALANCE_TOLERANCE = 1.00;
 const HEADERS = [
@@ -223,16 +224,22 @@ function getLoanSettings_(){
   const raw = PropertiesService.getScriptProperties().getProperty(SETTINGS_KEY);
   let settings = {};
   try{ settings = raw ? JSON.parse(raw) : {}; }catch(err){ settings = {}; }
-  const currentMRR = Number(settings.currentMRR);
-  return { currentMRR:Number.isFinite(currentMRR) ? currentMRR : DEFAULT_MRR };
+  const currentMRR = parseMRR_(settings && settings.currentMRR);
+  return { currentMRR:currentMRR == null ? DEFAULT_MRR : currentMRR };
+}
+
+function parseMRR_(raw){
+  if((typeof raw !== 'number' && typeof raw !== 'string') || String(raw).trim() === '') return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 && value <= 20 ? Math.round((value + Number.EPSILON) * 1000) / 1000 : null;
 }
 
 function saveLoanSettings_(raw){
-  const currentMRR = Number(raw && raw.currentMRR);
-  if(!Number.isFinite(currentMRR) || currentMRR < 0 || currentMRR > 20){
-    return { ok:false, code:'INVALID_MRR', error:'MRR ต้องอยู่ระหว่าง 0.00% ถึง 20.00%' };
+  const currentMRR = parseMRR_(raw && raw.currentMRR);
+  if(currentMRR == null){
+    return { ok:false, code:'INVALID_MRR', error:'MRR ต้องอยู่ระหว่าง 0.000% ถึง 20.000%' };
   }
-  const settings = { currentMRR:round2_(currentMRR) };
+  const settings = { currentMRR:currentMRR };
   PropertiesService.getScriptProperties().setProperty(SETTINGS_KEY, JSON.stringify(settings));
   return { ok:true, settings:settings };
 }

@@ -157,6 +157,53 @@ test('non-amortizing or horizon-limited plans never show a misleading finite tot
   assert.deepEqual(Analytics.summarizePayoffInterest(100,repaid),{paid:100,remaining:0,total:100,finite:true});
 });
 
+test('a first payment below accrued interest carries the unpaid amount without capitalization',()=>{
+  const plan=Analytics.projectPayoffPlan(1000,600,'2026-01-31',()=>0,{accruedInterest:700});
+  assert.equal(plan.finite,true);
+  assert.equal(plan.months,3);
+  assert.equal(plan.totalInterest,700);
+  assert.equal(plan.series[1].balance,1000);
+  assert.equal(plan.series[1].unpaidInterest,100);
+  assert.equal(plan.series[2].balance,500);
+  assert.equal(plan.unpaidInterest,0);
+  assert.equal(plan.remaining,0);
+});
+
+test('unpaid interest never earns interest and can be repaid after rates fall',()=>{
+  const plan=Analytics.projectPayoffPlan(1000,600,'2026-01-31',()=>0.12,{accruedInterest:700});
+  assert.equal(plan.finite,true);
+  assert.equal(plan.months,3);
+  assert.equal(plan.series[1].balance,1000);
+  assert.equal(plan.series[1].unpaidInterest,110);
+  assert.equal(plan.series[2].balance,520);
+  assert.ok(Math.abs(plan.totalInterest-725.2)<1e-8);
+  const falling=Analytics.projectPayoffPlan(1000,5,'2026-01-31',date=>date<'2026-03-01'?0.12:0);
+  assert.equal(falling.finite,true);
+  assert.equal(falling.months,202);
+  assert.equal(falling.totalInterest,10);
+});
+
+test('insufficient-interest plans stay bounded and preserve separate interest debt',()=>{
+  const plan=Analytics.projectPayoffPlan(1000,5,'2026-01-31',()=>0.12,{maxMonths:3});
+  assert.equal(plan.finite,false);
+  assert.equal(plan.payoffDate,'');
+  assert.equal(plan.series.length,4);
+  assert.equal(plan.remaining,1000);
+  assert.equal(plan.unpaidInterest,15);
+});
+
+test('regular-payment projections retain the independently checked totals after the arrears fix',()=>{
+  const principal=1693062.99,monthly=660200/12;
+  const accruedInterest=principal*.028/365*19;
+  for(const [mrr,expected] of [[6.6,69640.81],[6.575,69629.08]]){
+    const plan=Analytics.projectPayoffPlan(principal,monthly,'2026-10-19',date=>date<'2029-03-09'?.028:mrr/100-.015,{accruedInterest});
+    assert.equal(plan.months,33);
+    assert.equal(plan.payoffDate,'2029-07-19');
+    assert.equal(Analytics.summarizePayoffInterest(1139077.11,plan).remaining,expected);
+    assert.equal(plan.unpaidInterest,0);
+  }
+});
+
 test('monthly reminder warns near due date and when goal is missed', () => {
   const nearDue=Analytics.evaluateMonthlyReminder(payments,'2026-08-24',48000,{dueEnabled:true,dueDay:26,goalEnabled:true});
   assert.equal(nearDue.alerts[0].id,'due');

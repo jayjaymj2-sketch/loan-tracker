@@ -49,6 +49,65 @@ test('navigation, scenarios, settings and reconciliation render without overflow
   expect(overflow).toBeLessThanOrEqual(1);
 });
 
+test('fixed-rate card shows the end date and updates its countdown without changing loan data',async({page},testInfo)=>{
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  const original=await page.evaluate(()=>JSON.stringify(state.payments));
+  await page.clock.setFixedTime(new Date('2026-12-09T12:00:00+07:00'));
+  await page.evaluate(()=>render());
+  const card=page.getByRole('region',{name:'ช่วงดอกเบี้ยคงที่'});
+  await expect(card).toBeVisible();
+  await expect(card).toHaveAttribute('data-rate-status','active');
+  await expect(card).toContainText('คงที่ 3 ปี');
+  await expect(card).toContainText('2.80%');
+  await expect(card).toContainText('เหลืออีกประมาณ');
+  await expect(card).toContainText('2 ปี 3 เดือน');
+  await expect(card.locator('time').last()).toHaveAttribute('datetime','2029-03-08');
+  await expect(card).toContainText('8 มี.ค. 2572');
+  const shotDir=process.env.LOAN_QA_SCREENSHOT_DIR;
+  if(shotDir){
+    fs.mkdirSync(shotDir,{recursive:true});
+    await card.screenshot({path:path.join(shotDir,`fixed-rate-${testInfo.project.name}.png`)});
+    await page.screenshot({path:path.join(shotDir,`fixed-rate-overview-${testInfo.project.name}.png`)});
+  }
+  await page.locator('.category-tab').filter({hasText:'ตั้งค่า'}).click();
+  await expect(page.locator('.rate-status-grid')).toContainText('คงที่ถึง 8 มี.ค. 2572 · เหลือประมาณ 2 ปี 3 เดือน');
+  await page.locator('.category-tab').filter({hasText:'ภาพรวม'}).click();
+  for(const [date,status,label] of [
+    ['2026-03-08','upcoming','1 วัน'],
+    ['2026-03-09','active','3 ปี'],
+    ['2029-03-08','active','1 วัน'],
+    ['2029-03-09','expired','ครบช่วงคงที่แล้ว']
+  ]){
+    await page.clock.setFixedTime(new Date(date+'T12:00:00+07:00'));
+    await page.evaluate(()=>render());
+    await expect(card).toHaveAttribute('data-rate-status',status);
+    await expect(card).toContainText(label);
+  }
+  await expect(card).toContainText('อัตราคงที่เดิม');
+  await expect(card).not.toContainText('เหลืออีกประมาณ');
+  await expect(card.getByRole('progressbar')).toHaveAttribute('aria-valuenow','100.0');
+  await page.locator('.category-tab').filter({hasText:'ตั้งค่า'}).click();
+  await expect(page.locator('.rate-status-grid')).toContainText('ลอยตัวตั้งแต่ 9 มี.ค. 2572');
+  expect(await page.evaluate(()=>JSON.stringify(state.payments))).toBe(original);
+  expect(errors).toEqual([]);
+});
+
+test('fixed-rate card fits a narrow screen with the largest text setting',async({page})=>{
+  await page.setViewportSize({width:320,height:800});
+  await page.clock.setFixedTime(new Date('2026-12-09T12:00:00+07:00'));
+  await page.evaluate(()=>setAppFontSize('xlarge'));
+  const card=page.getByRole('region',{name:'ช่วงดอกเบี้ยคงที่'});
+  await expect(card).toContainText('2 ปี 3 เดือน');
+  const fits=await card.evaluate(element=>{
+    const bounds=element.getBoundingClientRect();
+    return {left:bounds.left,right:bounds.right,viewport:document.documentElement.clientWidth,overflow:element.scrollWidth-element.clientWidth};
+  });
+  expect(fits.left).toBeGreaterThanOrEqual(0);
+  expect(fits.right).toBeLessThanOrEqual(fits.viewport);
+  expect(fits.overflow).toBeLessThanOrEqual(1);
+});
+
 test('legacy planner value starts from the latest 12-month average and a new choice remains saved',async({page})=>{
   await page.evaluate(()=>localStorage.setItem('lt_planner_prefs_v1',JSON.stringify({tab:'simulate',payment:65000,lumpSum:0,targetDate:''})));
   await page.reload();
@@ -125,6 +184,59 @@ test('payoff interest totals update with monthly payment, lump sum and rates wit
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
   expect(errors).toEqual([]);
+});
+
+test('MRR keeps three decimals, rejects a blank and displays zero without a fallback',async({page},testInfo)=>{
+  const original=await page.evaluate(()=>JSON.stringify(state.payments));
+  await page.locator('.category-tab').filter({hasText:'ตั้งค่า'}).click();
+  const mrr=page.locator('#settings-mrr');
+  await expect(mrr).toHaveValue('6.575');
+  await expect(mrr).toHaveAttribute('step','0.001');
+  await expect(page.locator('.rate-formula')).toContainText('6.575% − 1.50% = 5.075%');
+  await mrr.fill('6.575');
+  await page.getByRole('button',{name:'บันทึก MRR ให้ทุกเครื่อง'}).click();
+  await page.reload();
+  await expect(mrr).toHaveValue('6.575');
+  const shotDir=process.env.LOAN_QA_SCREENSHOT_DIR;
+  if(shotDir){
+    fs.mkdirSync(shotDir,{recursive:true});
+    await page.locator('.rate-settings').screenshot({path:path.join(shotDir,`mrr-settings-${testInfo.project.name}.png`)});
+  }
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await mrr.fill('');
+  await page.getByRole('button',{name:'บันทึก MRR ให้ทุกเครื่อง'}).click();
+  expect(await page.evaluate(()=>state.currentMRR)).toBe(6.575);
+  await mrr.fill('0');
+  await page.getByRole('button',{name:'บันทึก MRR ให้ทุกเครื่อง'}).click();
+  await expect(mrr).toHaveValue('0.000');
+  await expect(page.locator('.rate-formula')).toContainText('0.000% − 1.50% = 0.000%');
+  await page.reload();
+  await expect(mrr).toHaveValue('0.000');
+  await page.getByRole('button',{name:'ใช้ค่าอ้างอิง 6.575%'}).click();
+  await expect(mrr).toHaveValue('6.575');
+  expect(await page.evaluate(()=>state.currentMRR)).toBe(0,'reference button only fills the form until saved');
+  await page.getByRole('button',{name:'บันทึก MRR ให้ทุกเครื่อง'}).click();
+  expect(await page.evaluate(()=>state.currentMRR)).toBe(6.575);
+  expect(await page.evaluate(()=>JSON.stringify(state.payments))).toBe(original);
+});
+
+test('planner does not mark an unpaid horizon as paid off and handles temporary interest arrears',async({page})=>{
+  await page.locator('.category-tab').filter({hasText:'แผนปลดหนี้'}).click();
+  const original=await page.evaluate(()=>JSON.stringify(state.payments));
+  await page.locator('#planner-payment-number').fill('1000');
+  await expect(page.locator('#forecast-chart [data-milestone="หมดหนี้"]')).toHaveCount(0);
+  await expect(page.locator('#planner-interest-summary [data-interest="total"]')).toHaveText('ยังประมาณการไม่ได้');
+  const small=await page.evaluate(()=>{
+    const plan=LoanAnalytics.projectPayoffPlan(1000,600,'2026-10-02',()=>0,{accruedInterest:700});
+    return {finite:plan.finite,months:plan.months,totalInterest:plan.totalInterest,html:buildForecastSVG([{date:'2026-09-02',balance:1000},{date:'2026-10-02',balance:1000}],plan)};
+  });
+  expect(small.finite).toBe(true);
+  expect(small.months).toBe(3);
+  expect(small.totalInterest).toBe(700);
+  expect(small.html).toContain('data-milestone="หมดหนี้"');
+  await page.locator('#planner-payment-number').fill('80000');
+  await expect(page.locator('#forecast-chart [data-milestone="หมดหนี้"]')).toHaveCount(1);
+  expect(await page.evaluate(()=>JSON.stringify(state.payments))).toBe(original);
 });
 
 test('principal and interest chart opens details for paid and empty months',async({page})=>{

@@ -3,13 +3,47 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const source=fs.readFileSync('apps-script/Code.gs','utf8')+'\n;globalThis.backendTest={validatePaymentAgainstLedger_,validateLedger_,findExistingPayment_,comparePayments_};';
+const source=fs.readFileSync('apps-script/Code.gs','utf8')+'\n;globalThis.backendTest={validatePaymentAgainstLedger_,validateLedger_,findExistingPayment_,comparePayments_,getLoanSettings_,saveLoanSettings_};';
 const context={console};
 vm.createContext(context);
 vm.runInContext(source,context);
 const Backend=context.backendTest;
 
 const previous={id:'a',date:'2026-07-26',amount:20000,interest:3000,principalPaid:17000,balanceAfter:1800000};
+
+function settingsBackend(stored){
+  const properties=new Map(stored===undefined?[]:[['LOAN_SETTINGS_JSON',JSON.stringify(stored)]]);
+  const isolated={console,PropertiesService:{getScriptProperties:()=>({getProperty:key=>properties.get(key)??null,setProperty:(key,value)=>properties.set(key,value)})}};
+  vm.createContext(isolated);
+  vm.runInContext(source,isolated);
+  return isolated.backendTest;
+}
+
+test('MRR uses the verified three-decimal default without overwriting saved assumptions',()=>{
+  assert.equal(settingsBackend().getLoanSettings_().currentMRR,6.575);
+  assert.equal(settingsBackend({currentMRR:6.6}).getLoanSettings_().currentMRR,6.6);
+  assert.equal(settingsBackend({currentMRR:0}).getLoanSettings_().currentMRR,0);
+  for(const currentMRR of [null,'',-1,21]){
+    assert.equal(settingsBackend({currentMRR}).getLoanSettings_().currentMRR,6.575);
+  }
+});
+
+test('MRR save and read-back preserve three decimals and zero',()=>{
+  const backend=settingsBackend();
+  for(const value of [6.575,5.075,0,20]){
+    assert.equal(backend.saveLoanSettings_({currentMRR:value}).settings.currentMRR,value);
+    assert.equal(backend.getLoanSettings_().currentMRR,value);
+  }
+  assert.equal(backend.saveLoanSettings_({currentMRR:6.5754}).settings.currentMRR,6.575);
+});
+
+test('empty, missing and non-numeric MRR values cannot silently become zero',()=>{
+  const backend=settingsBackend({currentMRR:6.575});
+  for(const currentMRR of [null,undefined,'',' ',false,[],{},'bad',Infinity,-.001,20.001]){
+    assert.equal(backend.saveLoanSettings_({currentMRR}).code,'INVALID_MRR');
+    assert.equal(backend.getLoanSettings_().currentMRR,6.575);
+  }
+});
 
 test('backend accepts a payment whose components and balance are continuous', () => {
   const payment={id:'b',date:'2026-08-26',amount:20000,interest:2500,principalPaid:17500,balanceAfter:1782500};

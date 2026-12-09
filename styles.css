@@ -194,6 +194,45 @@ body{
   font-weight:600;
 }
 
+/* Fixed-rate term: a quiet companion to the balance card. */
+.fixed-rate-card{
+  margin-bottom:16px;
+  padding:18px 20px 16px;
+  border:1px solid rgba(200,151,48,.24);
+  border-radius:18px;
+  background:linear-gradient(135deg,#fffefb,var(--paper));
+  box-shadow:0 3px 14px rgba(16,34,61,.035);
+  color:var(--navy-800);
+}
+.fixed-rate-heading{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.fixed-rate-heading h3{ display:flex; align-items:center; gap:7px; font:600 calc(12px + var(--font-bump)) 'Sarabun',sans-serif; }
+.fixed-rate-heading svg{ width:18px; height:18px; flex-shrink:0; color:var(--gold-700); }
+.fixed-rate-badge{ padding:4px 9px; border:1px solid rgba(200,151,48,.2); border-radius:20px; background:var(--gold-100); font-size:calc(10px + var(--font-bump)); line-height:1.4; white-space:nowrap; color:var(--gold-700); }
+.fixed-rate-main{ display:flex; align-items:center; justify-content:space-between; gap:16px; margin-top:12px; }
+.fixed-rate-interest{ display:flex; align-items:baseline; flex-wrap:wrap; gap:6px; min-width:0; }
+.fixed-rate-interest strong{ font:600 calc(32px + var(--font-bump)) 'Chakra Petch',sans-serif; line-height:1.2; letter-spacing:-.8px; }
+.fixed-rate-interest strong span{ margin-left:2px; font-size:.62em; letter-spacing:0; }
+.fixed-rate-interest small{ font-size:calc(10px + var(--font-bump)); color:var(--ink-soft); }
+.fixed-rate-countdown{ min-width:0; text-align:right; }
+.fixed-rate-countdown > span{ display:block; margin-bottom:3px; font-size:calc(10px + var(--font-bump)); color:var(--ink-soft); }
+.fixed-rate-countdown strong{ display:block; font:600 calc(17px + var(--font-bump)) 'Chakra Petch',sans-serif; line-height:1.4; color:var(--gold-700); }
+.fixed-rate-track{ height:5px; margin-top:16px; overflow:hidden; border-radius:10px; background:rgba(16,34,61,.08); }
+.fixed-rate-track > span{ display:block; height:100%; border-radius:inherit; background:var(--gold-500); }
+.fixed-rate-dates{ display:flex; justify-content:space-between; gap:12px; margin-top:9px; font-size:calc(10px + var(--font-bump)); line-height:1.5; color:var(--ink-soft); }
+.fixed-rate-dates > span:last-child{ text-align:right; }
+.fixed-rate-dates time{ color:var(--navy-800); font-weight:600; }
+.fixed-rate-note{ margin-top:12px; padding-top:10px; border-top:1px solid rgba(180,150,80,.16); font-size:calc(10px + var(--font-bump)); line-height:1.65; color:var(--ink-soft); }
+.fixed-rate-card[data-rate-status="expired"] .fixed-rate-badge{ background:rgba(16,34,61,.05); border-color:rgba(16,34,61,.1); color:var(--ink-soft); }
+.fixed-rate-card[data-rate-status="expired"] .fixed-rate-countdown strong{ color:var(--navy-800); font-size:calc(14px + var(--font-bump)); }
+@media(max-width:370px){
+  .fixed-rate-card{ padding:16px; }
+  .fixed-rate-main{ gap:10px; }
+  .fixed-rate-heading{ flex-wrap:wrap; }
+  .fixed-rate-interest strong{ font-size:calc(29px + var(--font-bump)); }
+  .fixed-rate-countdown strong{ font-size:calc(15px + var(--font-bump)); }
+  .fixed-rate-dates{ font-size:calc(9px + var(--font-bump)); }
+}
+
 /* Stats grid */
 .stats-grid{
   display:grid;

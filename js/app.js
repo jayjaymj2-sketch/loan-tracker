@@ -12,6 +12,9 @@ const RATE_RESET_DATE = '2026-03-09';
 const FIXED_RATE = 0.028;
 const FLOATING_SPREAD = 0.015; // MRR - 1.5%
 const FIXED_PERIOD_YEARS = 3;
+// SCB MRR effective 2 Mar 2026; reference checked 9 Dec 2026 (not a live feed).
+// https://www.scb.co.th/th/about-us/news/feb-2569/reduce-loan-interest-rate
+const DEFAULT_MRR = 6.575;
 
 const STORAGE_KEY = 'loan_state_v1';
 const SEED_VERSION = 9; // รุ่นประวัติตั้งต้น ใช้เฉพาะเครื่องที่ยังไม่มีแคช; ระบบกลางเป็นข้อมูลหลัก
@@ -358,7 +361,7 @@ async function loadState(){
     state = cached;
     // Server data is authoritative. A bundle update must not replace newer cached payments.
     state.seedVersion = SEED_VERSION;
-    if(!Number.isFinite(Number(state.currentMRR))) state.currentMRR=6.60;
+    state.currentMRR=getCurrentMRR();
     recomputeFromPayments(state.payments);
     saveState();
     return;
@@ -374,7 +377,7 @@ async function loadState(){
     currentBalance: lastPayment.balanceAfter, // เงินต้นล้วนๆ หลังตัดงวดล่าสุด (25 มิ.ย. 2026)
     lastUpdateDate: lastPayment.date,
     payments: SEED_PAYMENTS.slice(),
-    currentMRR: 6.60,
+    currentMRR: DEFAULT_MRR,
     seedVersion: SEED_VERSION,
     needsImport: false
   };
@@ -645,6 +648,13 @@ function registerServiceWorker(){
 }
 
 
+function getCurrentMRR(){
+  const raw=state?.currentMRR;
+  const value=Number(raw);
+  return (typeof raw==='number'||typeof raw==='string') && String(raw).trim()!=='' && Number.isFinite(value) && value>=0 && value<=20
+    ? Math.round((value+Number.EPSILON)*1000)/1000 : DEFAULT_MRR;
+}
+
 function rateOnDate(dateStr){
   const reset = new Date(RATE_RESET_DATE + 'T00:00:00');
   const d = new Date(dateStr + 'T00:00:00');
@@ -652,8 +662,46 @@ function rateOnDate(dateStr){
   const fixedEnd = new Date(reset);
   fixedEnd.setFullYear(fixedEnd.getFullYear() + FIXED_PERIOD_YEARS);
   if(d < fixedEnd) return FIXED_RATE;
-  const mrr = state && state.currentMRR != null ? state.currentMRR : 6.6;
+  const mrr = getCurrentMRR();
   return Math.max(mrr / 100 - FLOATING_SPREAD, 0);
+}
+
+function getFixedRatePeriod(referenceDate=todayStr()){
+  const start=new Date(RATE_RESET_DATE+'T00:00:00');
+  const change=addMonths(RATE_RESET_DATE,FIXED_PERIOD_YEARS*12);
+  const end=new Date(change);
+  end.setDate(end.getDate()-1); // Last inclusive fixed-rate day; floating starts the next day.
+  const current=new Date(referenceDate+'T00:00:00');
+  const status=current<start?'upcoming':current>=change?'expired':'active';
+  const target=status==='upcoming'?start:change;
+  const daysLeft=Math.max(0,daysBetween(current,target));
+  let monthsLeft=Math.max(0,(target.getFullYear()-current.getFullYear())*12+target.getMonth()-current.getMonth());
+  if(monthsLeft>0 && addMonths(referenceDate,monthsLeft)>target) monthsLeft--;
+  const daysRemainder=daysLeft?Math.max(0,daysBetween(addMonths(referenceDate,monthsLeft),target)):0;
+  // Round to the nearest calendar month for an explicitly approximate label.
+  // Within the final month, show actual days rather than rounding down to zero.
+  const duration=monthsLeft>0?formatMonthDuration(monthsLeft+(daysRemainder>=15?1:0)):`${daysLeft} วัน`;
+  const progress=Math.max(0,Math.min(100,daysBetween(start,current)/daysBetween(start,change)*100));
+  return {startDate:RATE_RESET_DATE,endDate:localDateStr(end),floatingStartDate:localDateStr(change),status,daysLeft,monthsLeft,daysRemainder,duration,progress};
+}
+
+function buildFixedRateCard(referenceDate=todayStr()){
+  const period=getFixedRatePeriod(referenceDate);
+  const expired=period.status==='expired';
+  const countdownLabel=expired?'สถานะปัจจุบัน':period.status==='upcoming'?'เริ่มในอีกประมาณ':'เหลืออีกประมาณ';
+  return `<section class="fixed-rate-card" aria-labelledby="fixed-rate-title" data-rate-status="${period.status}">
+    <div class="fixed-rate-heading">
+      <h3 id="fixed-rate-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M7.5 3v4m9-4v4M3.5 10h17m-12 5h2m3 0h2"/></svg>ช่วงดอกเบี้ยคงที่</h3>
+      <span class="fixed-rate-badge">${expired?'ครบ '+FIXED_PERIOD_YEARS+' ปีแล้ว':'คงที่ '+FIXED_PERIOD_YEARS+' ปี'}</span>
+    </div>
+    <div class="fixed-rate-main">
+      <div class="fixed-rate-interest"><strong>${(FIXED_RATE*100).toFixed(2)}<span>%</span></strong><small>${expired?'อัตราคงที่เดิม':'ต่อปี'}</small></div>
+      <div class="fixed-rate-countdown"><span>${countdownLabel}</span><strong>${expired?'ครบช่วงคงที่แล้ว':period.duration}</strong></div>
+    </div>
+    <div class="fixed-rate-track" role="progressbar" aria-label="เวลาที่ผ่านไปในช่วงดอกเบี้ยคงที่" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${period.progress.toFixed(1)}" aria-valuetext="ผ่านแล้ว ${period.progress.toFixed(1)}% ของช่วงคงที่ ${FIXED_PERIOD_YEARS} ปี"><span style="width:${period.progress.toFixed(3)}%"></span></div>
+    <div class="fixed-rate-dates"><span>เริ่ม <time datetime="${period.startDate}">${thaiDate(period.startDate)}</time></span><span>ถึง <time datetime="${period.endDate}">${thaiDate(period.endDate)}</time></span></div>
+    ${expired?`<p class="fixed-rate-note">ตั้งแต่ ${thaiDate(period.floatingStartDate)} ใช้อัตราลอยตัวตามเงื่อนไขที่บันทึกไว้</p>`:period.status==='upcoming'?'<p class="fixed-rate-note">ช่วงคงที่ยังไม่เริ่ม นับเวลาถึงวันเริ่มรอบตามข้อมูลที่บันทึกไว้</p>':''}
+  </section>`;
 }
 
 function interestOverRange(balance, fromDateStr, toDateStr){
@@ -733,7 +781,7 @@ function buildPayoffInterestCard(projection,paidInterest,basis){
     <div class="payoff-interest-total" data-interest="total">${summary.finite?fmt(summary.total,2)+' <small>บาท</small>':'ยังประมาณการไม่ได้'}</div>
     <dl class="payoff-interest-breakdown"><div><dt>ดอกเบี้ยจ่ายแล้วตามข้อมูลที่มี</dt><dd data-interest="paid">${fmt(summary.paid,2)} บาท</dd></div><div><dt>คาดว่าต้องจ่ายเพิ่มจนหมดหนี้</dt><dd data-interest="remaining">${summary.finite?fmt(summary.remaining,2)+' บาท':'ต้องเพิ่มยอดผ่อน'}</dd></div></dl>
     <p>${escapeHtml(basis)} · แบบจำลองรายเดือน รวมดอกเบี้ยค้างถึงวันนี้ ไม่ทบเป็นเงินต้น เงินก้อนสมมติว่าโปะต้นวันนี้</p>
-    <p>ใช้อัตราตามเงื่อนไขที่บันทึกไว้ หลังช่วงคงที่ใช้ MRR ${fmt(state.currentMRR??6.6,2)}% − 1.50% · อัตราจริงและวันชำระอาจทำให้ยอดต่างกัน ไม่ใช่ยอดปิดบัญชีจากธนาคาร</p>
+    <p>ใช้อัตราตามเงื่อนไขที่บันทึกไว้ หลังช่วงคงที่ใช้ MRR ${fmt(getCurrentMRR(),3)}% − 1.50% · อัตราจริงและวันชำระอาจทำให้ยอดต่างกัน ไม่ใช่ยอดปิดบัญชีจากธนาคาร</p>
     ${summary.finite?'':'<p class="payoff-interest-warning">ยอดผ่อนยังไม่พอหรือไม่หมดภายใน 50 ปี จึงไม่แสดงยอดรวมที่อาจทำให้เข้าใจผิด</p>'}
   </section>`;
 }
@@ -808,8 +856,14 @@ function buildForecastSVG(actualSeries, projection){
   const milestones=[];
   for(const item of [{value:1000000,label:'1 ล้าน'},{value:500000,label:'5 แสน'},{value:0,label:'หมดหนี้'}]){
     if(forecast[0].balance <= item.value && item.value !== 0) continue;
-    const point = item.value === 0 ? forecast[forecast.length-1] : forecast.find(p=>p.balance<=item.value);
-    if(point && !milestones.some(m=>m.date===point.date)) milestones.push({ ...point, label:item.label });
+    const point = item.value === 0
+      ? (projection.finite ? forecast.find(p=>p.balance<=0.01&&(p.unpaidInterest??0)<=0.01) : null)
+      : forecast.find(p=>p.balance<=item.value);
+    if(point){
+      const existing=milestones.findIndex(m=>m.date===point.date);
+      if(existing<0) milestones.push({ ...point, label:item.label });
+      else if(item.value===0) milestones[existing]={ ...point, label:item.label };
+    }
   }
   const markerHtml = milestones.map((p,i)=>{
     const x=xOf(p.date), y=yOf(p.balance);
@@ -1685,8 +1739,10 @@ async function updateReminderSetting(key,value){
 
 async function saveMRRSettings(){
   const input=document.getElementById('settings-mrr');
-  const value=Number(input&&input.value);
-  if(!Number.isFinite(value)||value<0||value>20){ showToast('กรุณากรอก MRR ระหว่าง 0.00% ถึง 20.00%'); return; }
+  const raw=input?.value.trim()??'';
+  const parsed=Number(raw);
+  if(!raw||!Number.isFinite(parsed)||parsed<0||parsed>20){ showToast('กรุณากรอก MRR ระหว่าง 0.000% ถึง 20.000%'); return; }
+  const value=Math.round((parsed+Number.EPSILON)*1000)/1000;
   const pass=getSavedPass();
   if(isConfigured()&&pass){
     showToast('กำลังบันทึก MRR ให้ทุกเครื่อง...');
@@ -1810,6 +1866,10 @@ function buildTaxReportPage(annual){
 
 function buildSettingsPage(balance,avgPayment,lifetimeInterestTotal){
   const quality=analyzeDataQuality();
+  const fixedPeriod=getFixedRatePeriod();
+  const fixedPeriodNote=fixedPeriod.status==='expired'
+    ? `ลอยตัวตั้งแต่ ${thaiDate(fixedPeriod.floatingStartDate)}`
+    : fixedPeriod.status==='upcoming'?`เริ่มคงที่ ${thaiDate(fixedPeriod.startDate)}`:`คงที่ถึง ${thaiDate(fixedPeriod.endDate)} · เหลือประมาณ ${fixedPeriod.duration}`;
   const latestBackup=getBackupHistory()[0];
   const projection=buildProjectionSchedule(balance,avgPayment,0);
   const qualityItems=quality.issues.slice(0,3).map(issue=>`<li>${issue}</li>`).join('');
@@ -1821,8 +1881,17 @@ function buildSettingsPage(balance,avgPayment,lifetimeInterestTotal){
   ];
   return `${buildPageHeading('ตั้งค่าแอป','ปรับดอกเบี้ย การแจ้งเตือน การแสดงผล และข้อมูลสำรอง')}
     <section class="settings-card font-settings" aria-labelledby="font-size-title"><div class="settings-title" id="font-size-title">ขนาดตัวอักษร</div><p class="settings-description">ปรับขนาดตัวอักษรทุกหน้าของแอป</p><div class="font-size-options" role="group" aria-label="เลือกขนาดตัวอักษร">${fontOptions.map(option=>`<button class="font-size-option ${uiState.fontSize===option.id?'active':''}" aria-pressed="${uiState.fontSize===option.id}" onclick="setAppFontSize('${option.id}')"><span>${option.sample}</span><strong>${option.label}</strong></button>`).join('')}</div><div class="font-preview"><span>ตัวอย่างข้อความ</span><div><small>ยอดหนี้คงเหลือ</small><strong>1,768,117 บาท</strong></div><div><small>ดอกเบี้ยสะสม</small><strong>${fmt(lifetimeInterestTotal,0)} บาท</strong></div></div></section>
-    <section class="settings-card rate-settings" aria-labelledby="rate-title"><div class="settings-title" id="rate-title">อัตราดอกเบี้ยและ MRR</div><p class="settings-description">ปรับสมมติฐานหลังหมดช่วงดอกเบี้ยคงที่ให้ตรงกับประกาศธนาคารล่าสุด</p><div class="rate-status-grid"><div><span>อัตราปัจจุบัน</span><strong>${(rateOnDate(todayStr())*100).toFixed(2)}%</strong><small>คงที่ถึง 8 มี.ค. 2572</small></div><label><span>MRR ที่ใช้ประมาณการ</span><div class="rate-input"><input id="settings-mrr" type="number" inputmode="decimal" min="0" max="20" step="0.01" value="${Number(state.currentMRR||6.6).toFixed(2)}"><b>%</b></div></label></div><div class="rate-formula"><span>ตั้งแต่ 9 มี.ค. 2572</span><strong>MRR ${Number(state.currentMRR||6.6).toFixed(2)}% − 1.50% = ${Math.max(Number(state.currentMRR||6.6)-1.5,0).toFixed(2)}%</strong></div><button class="btn btn-primary rate-save" onclick="saveMRRSettings()">บันทึก MRR ให้ทุกเครื่อง</button><p class="settings-footnote">เป็นสมมติฐานเพื่อประมาณการเท่านั้น อัตราจริงขึ้นกับประกาศ SCB ในอนาคต</p></section>
-    <section class="settings-card reminder-settings" aria-labelledby="reminder-title"><div class="settings-title" id="reminder-title">การแจ้งเตือนรายเดือน</div><p class="settings-description">เตือนเมื่อเปิดแอปบนอุปกรณ์นี้ และใช้การแจ้งเตือนของเครื่องเมื่อได้รับอนุญาต</p><div class="setting-toggle-row"><div><strong>เตือนก่อนวันผ่อน</strong><span>แจ้งล่วงหน้า 3 วัน</span></div><label class="switch"><input type="checkbox" ${reminderPrefs.dueEnabled?'checked':''} onchange="updateReminderSetting('dueEnabled',this.checked)"><i></i></label></div><div class="setting-toggle-row"><div><strong>เตือนเมื่อยอดยังต่ำกว่าเป้าหมาย</strong><span>เทียบค่าเฉลี่ย 12 เดือนล่าสุด</span></div><label class="switch"><input type="checkbox" ${reminderPrefs.goalEnabled?'checked':''} onchange="updateReminderSetting('goalEnabled',this.checked)"><i></i></label></div><label class="due-day-field"><span>วันผ่อนประจำเดือน</span><input type="number" min="1" max="31" value="${reminderPrefs.dueDay}" onchange="updateReminderSetting('dueDay',this.value)"><b>ของทุกเดือน</b></label></section>
+    <section class="settings-card rate-settings" aria-labelledby="rate-title">
+      <div class="settings-title" id="rate-title">อัตราดอกเบี้ยและ MRR</div>
+      <p class="settings-description">ปรับสมมติฐานหลังหมดช่วงดอกเบี้ยคงที่ให้ตรงกับประกาศธนาคารล่าสุด</p>
+      <div class="rate-status-grid"><div><span>อัตราปัจจุบัน</span><strong>${(rateOnDate(todayStr())*100).toFixed(2)}%</strong><small>${fixedPeriodNote}</small></div><label><span>MRR ที่ใช้ประมาณการ</span><div class="rate-input"><input id="settings-mrr" type="number" inputmode="decimal" min="0" max="20" step="0.001" value="${getCurrentMRR().toFixed(3)}"><b>%</b></div></label></div>
+      <div class="rate-formula"><span>ตั้งแต่ ${thaiDate(fixedPeriod.floatingStartDate)}</span><strong>MRR ${getCurrentMRR().toFixed(3)}% − 1.50% = ${Math.max(getCurrentMRR()-1.5,0).toFixed(3)}%</strong></div>
+      <p class="settings-footnote"><a href="https://www.scb.co.th/th/about-us/news/feb-2569/reduce-loan-interest-rate" target="_blank" rel="noopener">MRR อ้างอิง SCB ${DEFAULT_MRR.toFixed(3)}% มีผล 2 มี.ค. 2569</a> · ตรวจประกาศ 9 ธ.ค. 2569 ไม่ได้ดึงอัตราอัตโนมัติ</p>
+      <button class="btn btn-secondary" onclick="document.getElementById('settings-mrr').value=DEFAULT_MRR.toFixed(3)">ใช้ค่าอ้างอิง ${DEFAULT_MRR.toFixed(3)}%</button>
+      <button class="btn btn-primary rate-save" onclick="saveMRRSettings()">บันทึก MRR ให้ทุกเครื่อง</button>
+      <p class="settings-footnote">รองรับทศนิยม 3 ตำแหน่ง ค่าที่ตั้งเองจะไม่ถูกแทนที่อัตโนมัติ เป็นสมมติฐานเพื่อประมาณการเท่านั้น อัตราจริงขึ้นกับประกาศ SCB ในอนาคต</p>
+    </section>
+    <section class="settings-card reminder-settings" aria-labelledby="reminder-title"><div class="settings-title" id="reminder-title">การแจ้งเตือนรายเดือน</div><p class="settings-description">เตือนเมื่อเปิดแอปบนอุปกรณ์นี้ และใช้การแจ้งเตือนของเครื่องเมื่อได้รับอนุญาต</p><div class="setting-toggle-row"><div><strong>เตือนก่อนวันผ่อน</strong><span>แจ้งล่วงหน้า 3 วัน</span></div><label class="switch"><input type="checkbox" ${reminderPrefs.dueEnabled?'checked':''} onchange="updateReminderSetting('dueEnabled',this.checked)"><i></i></label></div><div class="setting-toggle-row"><div><strong>เตือนเมื่อยอดยังต่ำกว่าเป้าหมาย</strong><span>เทียบค่าเฉลี่ย 12 เดือนที่ปิดรอบแล้ว</span></div><label class="switch"><input type="checkbox" ${reminderPrefs.goalEnabled?'checked':''} onchange="updateReminderSetting('goalEnabled',this.checked)"><i></i></label></div><label class="due-day-field"><span>วันผ่อนประจำเดือน</span><input type="number" min="1" max="31" value="${reminderPrefs.dueDay}" onchange="updateReminderSetting('dueDay',this.value)"><b>ของทุกเดือน</b></label></section>
     <section class="settings-card receipt-backup-card" aria-labelledby="receipt-backup-title"><div class="settings-title" id="receipt-backup-title">สำรองใบเสร็จแบบเข้ารหัส</div><p class="settings-description">ป้องกันไฟล์หายเมื่อเปลี่ยนหรือล้างเครื่อง โดยสร้างไฟล์ที่เปิดได้ด้วยรหัสของคุณเท่านั้น</p><div class="receipt-backup-summary"><div><strong>${receiptBackupStats.count}</strong><span>ไฟล์ใบเสร็จ</span></div><div><strong>${formatFileSize(receiptBackupStats.totalBytes)}</strong><span>ขนาดรวมในเครื่องนี้</span></div></div><div class="receipt-backup-actions"><button class="btn btn-primary" onclick="openReceiptBackupDialog('export')" ${receiptBackupStats.count?'':'disabled'}>ส่งออกไฟล์เข้ารหัส</button><button class="btn btn-secondary" onclick="startEncryptedReceiptImport()">กู้คืนจากไฟล์</button></div><p class="settings-footnote">ระบบไม่เก็บหรือกู้รหัสไฟล์สำรองให้ ควรจดรหัสไว้ในที่ปลอดภัย</p></section>
     <section class="settings-card settings-sync"><div><div class="settings-title">การซิงค์ข้อมูล</div><p class="settings-description">${syncStatus.online?'เชื่อมต่อแล้ว · ข้อมูลครอบครัวเป็นชุดเดียวกัน':'ออฟไลน์ · แสดงข้อมูลล่าสุดที่มีในเครื่อง'}</p></div><button class="settings-action" onclick="manualSync()">↻ ซิงค์ข้อมูล</button></section>
     <section class="settings-card"><div class="settings-title">ข้อมูลและรายงาน</div><div class="interest-summary"><div><strong>${projection.finite?fmt(projection.totalInterest,0):'—'}</strong><span>ดอกเบี้ยที่คาดว่าจะจ่ายในอนาคต</span></div><div><strong>${projection.finite?fmt(lifetimeInterestTotal+projection.totalInterest,0):'—'}</strong><span>ดอกเบี้ยตลอดสัญญาโดยประมาณ</span></div></div><div class="quality-box ${quality.issues.length?'':'ok'}"><div class="quality-title"><span>${quality.issues.length?'พบข้อมูลที่ควรตรวจสอบ':'ข้อมูลต่อเนื่องดี'}</span><strong>${quality.issues.length?quality.issues.length+' จุด':'ผ่าน'}</strong></div>${quality.issues.length?`<ul class="quality-list">${qualityItems}${extraIssues?`<li>และอีก ${extraIssues} จุด</li>`:''}</ul>`:`<div class="planner-note settings-quality-note">ไม่พบรายการซ้ำหรือยอดคงเหลือขาดช่วง · มีรายการตัดเงินต้นเพิ่ม ${quality.zeroInterestCount} รายการ</div>`}</div><div class="utility-grid"><button class="utility-btn" onclick="exportPDFReport()">รายงาน PDF<span>เปิดหน้าพิมพ์และบันทึก PDF</span></button><button class="utility-btn" onclick="exportPaymentsCSV()">ส่งออก CSV<span>ประวัติทุกรายการ</span></button><button class="utility-btn" onclick="exportBackupJSON()">สำรองข้อมูล<span>ไฟล์ JSON สำหรับกู้คืน</span></button><button class="utility-btn" onclick="document.getElementById('backup-restore-input').click()">กู้คืนข้อมูล<span>กู้คืนในเครื่องอย่างปลอดภัย</span></button><button class="utility-btn utility-wide" onclick="restoreLatestSnapshot()">ย้อนกลับการแก้ไขล่าสุด<span>${latestBackup?`${latestBackup.label} · ${new Date(latestBackup.createdAt).toLocaleString('th-TH')}`:'ยังไม่มีประวัติการแก้ไข'}</span></button></div><input id="backup-restore-input" type="file" accept="application/json,.json" style="display:none" onchange="handleBackupRestore(event)"><div class="backup-meta">ไฟล์สำรองเก็บข้อมูลหนี้และประวัติการผ่อนทั้งหมด · การกู้คืนไม่เขียนทับระบบกลางอัตโนมัติ</div></section>
@@ -1921,6 +1990,8 @@ function render(){
         <span style="color:var(--gold-300); font-weight:600;">${thaiDate(state.originalDate)}</span>
       </div>
     </div>
+
+    ${buildFixedRateCard()}
 
     <div class="ticker-card">
       <div class="label">ดอกเบี้ยที่เกิดขึ้นวันนี้ (โดยประมาณ)</div>
